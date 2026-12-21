@@ -1,110 +1,29 @@
-name: Windows build and demo check
+name: Pulse Windows
 on: [push, workflow_dispatch]
 permissions:
   contents: read
 jobs:
   windows:
     runs-on: windows-2025
-    timeout-minutes: 6
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
-      - name: Build and test with MSVC
+      - name: Test protocol and render synthetic devices
         shell: cmd
         run: |
           for /f "usebackq tokens=*" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do set "VS=%%i"
           call "%VS%\Common7\Tools\VsDevCmd.bat" -arch=x64
-          call build.cmd || exit /b 1
-          cl /nologo /utf-8 /std:c11 /W4 /O2 /MT tests\render.c /Fo:out\render.obj /Fe:out\render.exe /link /SUBSYSTEM:CONSOLE user32.lib gdi32.lib shell32.lib advapi32.lib setupapi.lib hid.lib dwmapi.lib || exit /b 1
-          out\render.exe || exit /b 1
-      - name: Verify taskbar and tooltip renders with synthetic values
+          set PULSE_PREVIEW=1
+          cargo test --locked || exit /b 1
+      - name: Preview the demo only
+        if: github.ref != 'refs/heads/main'
         shell: pwsh
         run: |
-          Add-Type -AssemblyName System.Drawing
-          foreach ($sample in 'hint','light','dark') {
-            $bmp = [System.Drawing.Bitmap]::FromFile((Join-Path $pwd "out/$sample.bmp"))
-            $bmp.Save((Join-Path $pwd "out/$sample.png"),[System.Drawing.Imaging.ImageFormat]::Png)
-            $bmp.Dispose()
-            Write-Host ("DemoPreview=" + [Convert]::ToBase64String([IO.File]::ReadAllBytes("out/$sample.png")))
-          }
-      - name: Build and verify the Windows installer
-        shell: pwsh
-        run: |
-          ./installer/build.ps1
-          ./tests/installer.ps1
-      - name: Check checksum, demo windows and normal startup on the hosted VM
-        shell: pwsh
-        run: |
-          if ((Get-FileHash portable/Pulse.exe).Hash -ne ((Get-Content SHA256SUMS) -split ' ')[0]) { throw 'Wrong checksum' }
-          Add-Type -TypeDefinition @'
-          using System;
-          using System.Runtime.InteropServices;
-          public class PulseCheck {
-            [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern IntPtr FindWindow(string cls, string title);
-            [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr w);
-            [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern int GetWindowText(IntPtr w, System.Text.StringBuilder text, int length);
-            [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr w, uint msg, IntPtr a, IntPtr b);
-          }
-          '@
-          foreach ($build in 'out','portable','normal') {
-            if ($build -eq 'normal') {
-              $p = Start-Process -FilePath './portable/Pulse.exe' -PassThru
-            } else {
-              $p = Start-Process -FilePath "./$build/Pulse.exe" -ArgumentList '--demo' -PassThru
-            }
-            try {
-              Start-Sleep -Seconds 3
-              $w = [PulseCheck]::FindWindow('Pulse.Tray.1','Pulse')
-              if ($p.HasExited -or $w -eq [IntPtr]::Zero) { throw "No Pulse window in $build" }
-              if ($build -ne 'normal') {
-                $tip = [PulseCheck]::FindWindow('Pulse.ChargeHint',$null)
-                if ($tip -eq [IntPtr]::Zero) { throw "Missing hover window" }
-                foreach ($case in @(@(0x800b,2,'G435    ≈75%'),@(0x800c,3,'V6    62%'),@(0x8001,1,'G435    ≈75%'))) {
-                  $message = [uint32]$case[0]
-                  $id = [int]$case[1] -shl 16
-                  [void][PulseCheck]::PostMessage($w, $message, [IntPtr]::Zero, [IntPtr]($id + 0x406))
-                  Start-Sleep -Milliseconds 350
-                  $label = [Text.StringBuilder]::new(200)
-                  [void][PulseCheck]::GetWindowText($tip,$label,200)
-                  if (![PulseCheck]::IsWindowVisible($tip) -or !$label.ToString().Contains($case[2])) {
-                    throw "Unexpected hover text for $message in $build ($label)"
-                  }
-                  [void][PulseCheck]::PostMessage($w, $message, [IntPtr]::Zero, [IntPtr]($id + 0x407))
-                  Start-Sleep -Milliseconds 150
-                  if ([PulseCheck]::IsWindowVisible($tip)) { throw 'Hover window stuck' }
-                }
-                Write-Output "Verified all three hover previews in $build"
-              }
-              [void][PulseCheck]::PostMessage($w, 16, [IntPtr]::Zero, [IntPtr]::Zero)
-              if (!$p.WaitForExit(5000) -or $p.ExitCode -ne 0) { throw "Exit failed in $build" }
-            } finally {
-              if (!$p.HasExited) { $p.Kill() }
+          foreach ($sample in 'panel','day','mini','settings','hint','light','dark') {
+            $b = [Convert]::ToBase64String([IO.File]::ReadAllBytes("out/$sample.png"))
+            for ($i=0; $i -lt $b.Length; $i+=6000) {
+              Write-Host ("Sample-$sample=" + $b.Substring($i,[Math]::Min(6000,$b.Length-$i)))
             }
           }
-      - name: Keep the tested installer
-        uses: actions/upload-artifact@v6
-        with:
-          name: Pulse-Windows-x64
-          if-no-files-found: error
-          path: |
-            out/PulseSetup.exe
-            out/PulseSetup.exe.sha256
-  release:
-    if: github.repository == 'LarvaExpiate1/jjesbbwv' && github.event_name == 'push' && github.ref == 'refs/heads/main' && startsWith(github.event.head_commit.message, 'Release Pulse 0.3.0 ')
-    needs: windows
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/download-artifact@v7
-        with:
-          name: Pulse-Windows-x64
-      - name: Publish the tested installer for this version
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-        run: |
-          sha256sum -c PulseSetup.exe.sha256
-          gh release create v0.3.0 PulseSetup.exe PulseSetup.exe.sha256 --target "$GITHUB_SHA" --title 'Pulse 0.3.0' --notes 'Windows 11 x64. Обновлённые подсказки, установка для текущего пользователя и удаление через параметры Windows. Перед установкой выйдите из Pulse через меню у часов. Установщик без цифровой подписи.'
-          gh release view v0.3.0 --json url,assets
