@@ -1,6 +1,8 @@
 // The shell owns visibility and ordering. Modify in place to retain user placement.
 #include "glyph.h"
-static int tileStyle=COMBINED, present[2];
+enum { STRIP=4 };
+static int tileStyle=STRIP, present[2], stripOffset, stripReady;
+static void sync_strip(int redraw);
 static NOTIFYICONDATAW tiles[2];
 
 static int taskbar_is_light(void) {
@@ -26,7 +28,7 @@ static HICON device_icon(int index,int pct,int powered,int pale) {
         return NULL;
     }
     uint32_t *pixels=data;
-    render_tile(pixels,n,index,tileStyle,pct,powered,pale);
+    render_tile(pixels,n,index,tileStyle==STRIP?COMBINED:tileStyle,pct,powered,pale);
     BYTE mask[MAX_ICON*MAX_ICON/8]={0};
     int stride=2*((n+15)/16);
     for(int y=0;y<n;y++) for(int x=0;x<n;x++)
@@ -62,7 +64,7 @@ static void update_devices(int restart,int removeAll) {
     for(int i=0;i<2;i++) {
         NOTIFYICONDATAW *t=&tiles[i];
         if (restart) present[i]=0;
-        if (removeAll || tileStyle==HIDDEN) {
+        if (removeAll || tileStyle==HIDDEN || (tileStyle==STRIP && stripReady)) {
             if (present[i]) Shell_NotifyIconW(NIM_DELETE,t);
             present[i]=0;
             continue;

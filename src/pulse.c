@@ -76,10 +76,12 @@ static int startup(int change) {
 static void preferences(int save) {
     HKEY k;
     if (RegCreateKeyExW(HKEY_CURRENT_USER,config,0,NULL,0,KEY_QUERY_VALUE|KEY_SET_VALUE,NULL,&k,NULL)) return;
-    DWORD bits=(alerts?1:0)|(slow?2:0)|(tileStyle!=HIDDEN?4:0)|((DWORD)tileStyle<<3), type=0, size=4;
+    DWORD bits=(alerts?1:0)|(slow?2:0)|(tileStyle!=HIDDEN?4:0)|((DWORD)tileStyle<<3)|64u|((DWORD)stripOffset<<8), type=0, size=4;
     if (save) RegSetValueExW(k,L"Options",0,REG_DWORD,(BYTE*)&bits,4);
     else if (!RegQueryValueExW(k,L"Options",NULL,&type,(BYTE*)&bits,&size) && type==REG_DWORD && size==4) {
-        alerts=bits&1; slow=(bits>>1)&1; tileStyle=(bits&4)?(int)((bits>>3)&3):HIDDEN;
+        alerts=bits&1; slow=(bits>>1)&1; tileStyle=(bits&4)?(int)((bits>>3)&7):HIDDEN;
+        if (tileStyle>STRIP || (!(bits&64) && tileStyle==COMBINED)) tileStyle=STRIP;
+        stripOffset=(int)((bits>>8)&32767);
     }
     RegCloseKey(k);
 }
@@ -99,7 +101,8 @@ static void tray(int add,const wchar_t *msg) {
     }
     register_icon(&note,add);
     hint_content();
-    update_devices(add,0);
+    sync_strip(1);
+    if (!stripReady) update_devices(add,0);
 }
 
 static DWORD WINAPI scan(void *arg) {
@@ -288,8 +291,8 @@ static void draw(void) {
             box(310,y+6,31,18,9,enabled[i]?red:track);
             box(313+13*enabled[i],y+9,12,12,6,light);
         }
-        const wchar_t *modes[]={L"С цифрами",L"С полоской",L"Только цифры",L"Скрыты"};
-        label(23,163,175,14,400,light,0,L"Значки в трее");
+        const wchar_t *modes[]={L"С цифрами",L"С полоской",L"Только цифры",L"Скрыты",L"В строку"};
+        label(23,163,175,14,400,light,0,L"Вид у часов");
         box(202,160,142,29,9,hover==9?track:card);
         label(204,160,117,13,400,light,DT_CENTER,modes[tileStyle]);
         label(316,155,22,20,600,red,DT_CENTER,L"›");
@@ -360,6 +363,8 @@ static void show_panel(void) {
     SetForegroundWindow(window);
     repaint();
 }
+#include "strip.h"
+
 static void act(int id) {
     switch (id) {
     case 1: pin=!pin; break;
@@ -380,7 +385,7 @@ static void act(int id) {
     case 6: if (!demo) autoStart=startup(1); break;
     case 7: alerts=!alerts; if (!demo) preferences(1); break;
     case 8: slow=!slow; if (!demo) preferences(1); break;
-    case 9: dismiss_hint(); tileStyle=(tileStyle+1)%4; update_devices(0,0); if (!demo) preferences(1); break;
+    case 9: dismiss_hint(); tileStyle=(tileStyle+1)%5; if (tileStyle==STRIP) stripOffset=0; sync_strip(1); update_devices(0,0); if (!demo) preferences(1); break;
     case 11:
         if ((intptr_t)ShellExecuteW(window,L"open",L"ms-settings:taskbar",NULL,NULL,SW_SHOW)<=32)
             MessageBoxW(window,L"Открой Параметры Windows → Персонализация → Панель задач → Другие значки в области уведомлений.",L"Pulse",64);
@@ -400,7 +405,7 @@ static LRESULT CALLBACK procedure(HWND w,UINT m,WPARAM a,LPARAM b) {
     case WM_SETTINGCHANGE:
     case WM_THEMECHANGED:
     case WM_DISPLAYCHANGE:
-        if (window && note.hWnd && !closing) update_devices(0,0);
+        if (window && note.hWnd && !closing) { sync_strip(1); update_devices(0,0); }
         break;
     case WM_PAINT: paint(w); return 0;
     case WM_ERASEBKGND: return 1;
@@ -427,13 +432,15 @@ static LRESULT CALLBACK procedure(HWND w,UINT m,WPARAM a,LPARAM b) {
     case WM_CLOSE: act(10); return 0;
     case WM_DESTROY:
         dismiss_hint();
+        if (strip) DestroyWindow(strip);
         if (hint) DestroyWindow(hint);
         update_devices(0,1);
         Shell_NotifyIconW(NIM_DELETE,&note);
         PostQuitMessage(0); return 0;
     case WM_TIMER:
+        if (a==STRIP_TIMER) { if (tileStyle==STRIP) sync_strip(0); return 0; }
         if (a==TIP_TIMER) { hint_tick(); return 0; }
-        if (a==1 && (!present[0] || !present[1]) && tileStyle!=HIDDEN) update_devices(0,0);
+        if (a==1 && !stripReady && (!present[0] || !present[1]) && tileStyle!=HIDDEN) update_devices(0,0);
         if (a==1 && (int)(GetTickCount64()/1000)-lastPoll>=(slow?300:60)) refresh(0);
         return 0;
     case WM_POWERBROADCAST: if (a==18) refresh(0); return 1;
@@ -495,6 +502,13 @@ static int run(void) {
         hint=CreateWindowExW(WS_EX_TOOLWINDOW|WS_EX_TOPMOST|WS_EX_NOACTIVATE|WS_EX_TRANSPARENT,
             cls.lpszClassName,L"",WS_POPUP,0,0,1,1,NULL,NULL,app,NULL);
         if (hint) DwmSetWindowAttribute(hint,33,&corners,sizeof corners);
+    }
+    cls.lpfnWndProc=strip_proc;
+    cls.lpszClassName=L"Pulse.TaskbarStrip";
+    if (RegisterClassW(&cls)) {
+        strip=CreateWindowExW(WS_EX_TOOLWINDOW|WS_EX_TOPMOST|WS_EX_NOACTIVATE|WS_EX_LAYERED,
+            cls.lpszClassName,L"Pulse",WS_POPUP,0,0,1,1,NULL,NULL,app,NULL);
+        if (strip) SetTimer(window,STRIP_TIMER,1000,NULL);
     }
     restartMessage=RegisterWindowMessageW(L"TaskbarCreated");
     note.cbSize=sizeof note; note.hWnd=window; note.uID=1;

@@ -15,7 +15,19 @@ jobs:
         run: |
           for /f "usebackq tokens=*" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do set "VS=%%i"
           call "%VS%\Common7\Tools\VsDevCmd.bat" -arch=x64
-          call build.cmd
+          call build.cmd || exit /b 1
+          cl /nologo /utf-8 /std:c11 /W4 /O2 /MT tests\render.c /Fo:out\render.obj /Fe:out\render.exe /link /SUBSYSTEM:CONSOLE user32.lib gdi32.lib shell32.lib advapi32.lib setupapi.lib hid.lib dwmapi.lib || exit /b 1
+          out\render.exe || exit /b 1
+      - name: Verify taskbar and tooltip renders with synthetic values
+        shell: pwsh
+        run: |
+          Add-Type -AssemblyName System.Drawing
+          foreach ($sample in 'hint','light','dark') {
+            $bmp = [System.Drawing.Bitmap]::FromFile((Join-Path $pwd "out/$sample.bmp"))
+            $bmp.Save((Join-Path $pwd "out/$sample.png"),[System.Drawing.Imaging.ImageFormat]::Png)
+            $bmp.Dispose()
+            Write-Host ("DemoPreview=" + [Convert]::ToBase64String([IO.File]::ReadAllBytes("out/$sample.png")))
+          }
       - name: Build and verify the Windows installer
         shell: pwsh
         run: |
@@ -32,7 +44,6 @@ jobs:
             [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern IntPtr FindWindow(string cls, string title);
             [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr w);
             [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern int GetWindowText(IntPtr w, System.Text.StringBuilder text, int length);
-            [DllImport("user32.dll")] public static extern IntPtr SendMessage(IntPtr w, uint msg, IntPtr a, IntPtr b);
             [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr w, uint msg, IntPtr a, IntPtr b);
           }
           '@
@@ -59,18 +70,6 @@ jobs:
                   if (![PulseCheck]::IsWindowVisible($tip) -or !$label.ToString().Contains($case[2])) {
                     throw "Unexpected hover text for $message in $build ($label)"
                   }
-                  if ($build -eq 'out' -and $message -eq 0x8001) {
-                    Add-Type -AssemblyName System.Drawing
-                    $bmp = [System.Drawing.Bitmap]::new(282,76,[System.Drawing.Imaging.PixelFormat]::Format24bppRgb)
-                    $g = [System.Drawing.Graphics]::FromImage($bmp)
-                    $dc = $g.GetHdc()
-                    [void][PulseCheck]::SendMessage($tip, 0x318, $dc, [IntPtr]4)
-                    $g.ReleaseHdc($dc)
-                    $g.Dispose()
-                    $bmp.Save((Join-Path $pwd 'out/hint.png'),[System.Drawing.Imaging.ImageFormat]::Png)
-                    $bmp.Dispose()
-                    Write-Host ("DemoPreview=" + [Convert]::ToBase64String([IO.File]::ReadAllBytes('out/hint.png')))
-                  }
                   [void][PulseCheck]::PostMessage($w, $message, [IntPtr]::Zero, [IntPtr]($id + 0x407))
                   Start-Sleep -Milliseconds 150
                   if ([PulseCheck]::IsWindowVisible($tip)) { throw 'Hover window stuck' }
@@ -84,7 +83,7 @@ jobs:
             }
           }
       - name: Keep the tested installer
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: Pulse-Windows-x64
           if-no-files-found: error
@@ -98,7 +97,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v7
         with:
           name: Pulse-Windows-x64
       - name: Publish the tested installer for this version
