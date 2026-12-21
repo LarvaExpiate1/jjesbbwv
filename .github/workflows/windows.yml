@@ -25,6 +25,8 @@ jobs:
           using System.Runtime.InteropServices;
           public class PulseCheck {
             [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern IntPtr FindWindow(string cls, string title);
+            [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr w);
+            [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern int GetWindowText(IntPtr w, System.Text.StringBuilder text, int length);
             [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr w, uint msg, IntPtr a, IntPtr b);
           }
           '@
@@ -38,6 +40,25 @@ jobs:
               Start-Sleep -Seconds 3
               $w = [PulseCheck]::FindWindow('Pulse.Tray.1','Pulse')
               if ($p.HasExited -or $w -eq [IntPtr]::Zero) { throw "No Pulse window in $build" }
+              if ($build -ne 'normal') {
+                $tip = [PulseCheck]::FindWindow('Pulse.ChargeHint',$null)
+                if ($tip -eq [IntPtr]::Zero) { throw "Missing hover window" }
+                foreach ($case in @(@(0x800b,2,'G435    ≈75%'),@(0x800c,3,'V6    62%'),@(0x8001,1,'G435    ≈75%'))) {
+                  $message = [uint32]$case[0]
+                  $id = [int]$case[1] -shl 16
+                  [void][PulseCheck]::PostMessage($w, $message, [IntPtr]::Zero, [IntPtr]($id + 0x406))
+                  Start-Sleep -Milliseconds 350
+                  $label = [Text.StringBuilder]::new(200)
+                  [void][PulseCheck]::GetWindowText($tip,$label,200)
+                  if (![PulseCheck]::IsWindowVisible($tip) -or !$label.ToString().Contains($case[2])) {
+                    throw "Unexpected hover text for $message in $build ($label)"
+                  }
+                  [void][PulseCheck]::PostMessage($w, $message, [IntPtr]::Zero, [IntPtr]($id + 0x407))
+                  Start-Sleep -Milliseconds 150
+                  if ([PulseCheck]::IsWindowVisible($tip)) { throw 'Hover window stuck' }
+                }
+                Write-Output "Verified all three hover previews in $build"
+              }
               [void][PulseCheck]::PostMessage($w, 16, [IntPtr]::Zero, [IntPtr]::Zero)
               if (!$p.WaitForExit(5000) -or $p.ExitCode -ne 0) { throw "Exit failed in $build" }
             } finally {

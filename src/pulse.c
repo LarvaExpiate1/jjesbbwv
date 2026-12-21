@@ -17,6 +17,9 @@
 
 enum { W=368, H=330, TRAY=0x8001, READY=0x8002, ICON=101 };
 static HWND window;
+static HWND hint;
+static void hint_content(void);
+static void dismiss_hint(void);
 static NOTIFYICONDATAW note;
 static UINT restartMessage;
 static int scale=100, pin, settings, busy, closing, consent, autoStart, alerts=1, demo;
@@ -39,6 +42,14 @@ static void display(int i,wchar_t *s) {
     Reading r=values[i];
     if (r.state!=OK) lstrcpyW(s,L"—");
     else wsprintfW(s,i?L"%d%%":L"≈%d%%",r.level);
+}
+// Keep stable GUIDs even when Explorer restarts. Use version four for hover events.
+static int register_icon(NOTIFYICONDATAW *icon,int add) {
+    if (!add && Shell_NotifyIconW(NIM_MODIFY,icon)) return 1;
+    if (!Shell_NotifyIconW(NIM_ADD,icon)) return 0;
+    icon->uVersion=NOTIFYICON_VERSION_4;
+    if (!Shell_NotifyIconW(NIM_SETVERSION,icon)) icon->uVersion=0;
+    return 1;
 }
 #include "levels.h"
 
@@ -79,14 +90,15 @@ static void tray(int add,const wchar_t *msg) {
     wsprintfW(note.szTip,L"Pulse%s\nG435   %s%s\nScyrox V6   %s%s",demo?L" · Демо":L"",
               a,values[0].state==OK && values[0].pid==ACB?L" (вручную)":L"",b,
               values[1].charging?L" · зарядка":L"");
-    note.uFlags=NIF_MESSAGE|NIF_ICON|NIF_TIP;
+    note.uFlags=NIF_MESSAGE|NIF_ICON|NIF_TIP|(hint?0:NIF_SHOWTIP);
     if (msg) {
         note.uFlags|=NIF_INFO;
         lstrcpyW(note.szInfoTitle,L"Pulse  •  Заряд");
         lstrcpynW(note.szInfo,msg,256);
         note.dwInfoFlags=NIIF_INFO;
     }
-    if (add || !Shell_NotifyIconW(NIM_MODIFY,&note)) Shell_NotifyIconW(NIM_ADD,&note);
+    register_icon(&note,add);
+    hint_content();
     update_devices(add,0);
 }
 
@@ -161,6 +173,8 @@ static void label(int x,int y,int width,int size,int weight,COLORREF color,int a
     SelectObject(canvas,old);
     DeleteObject(font);
 }
+#include "hints.h"
+
 static void line(int x,int y,const signed char *pts,int n,int width,COLORREF color) {
     HPEN pen=CreatePen(0,px(width),color);
     HGDIOBJ old=SelectObject(canvas,pen);
@@ -243,6 +257,7 @@ static void draw(void) {
     box(0,0,W,H,1,bg);
     stroke(21,19,pulse,3,red);
     label(64,13,170,23,700,light,0,settings?L"Настройки":L"Pulse");
+    if (settings) label(208,22,50,11,400,muted,0,L"0.2.1");
     if (hover==1 || pin) box(266,15,36,34,9,card);
     stroke(274,22,tack,2,pin?red:muted);
     stroke(274,22,needle,2,pin?red:muted);
@@ -264,7 +279,8 @@ static void draw(void) {
         label(204,160,117,13,600,light,DT_CENTER,modes[tileStyle]);
         label(316,155,22,20,600,red,DT_CENTER,L"›");
         chart(0,24,197); chart(1,198,197);
-        label(24,278,155,13,400,muted,0,L"Pulse   /   0.2.0");
+        box(22,273,171,37,11,hover==11?track:card);
+        label(22,279,171,14,600,light,DT_CENTER,L"Панель задач  ↗");
         box(204,273,140,37,11,hover==10?track:card);
         label(204,279,140,15,600,light,DT_CENTER,L"Выйти");
     } else {
@@ -307,6 +323,7 @@ static int hit(int x,int y) {
     if (settings) {
         if (y>=60 && y<193) return 6+(y-57)/34;
         if (x>=204 && y>=273 && y<312) return 10;
+        if (x>=22 && x<=193 && y>=273 && y<312) return 11;
     } else {
         if (y>=272 && y<312 && x>=210) return 3;
         if (y>=65 && y<=153 && values[0].pid==ACB) return 5;
@@ -348,7 +365,11 @@ static void act(int id) {
     case 6: if (!demo) autoStart=startup(1); break;
     case 7: alerts=!alerts; if (!demo) preferences(1); break;
     case 8: slow=!slow; if (!demo) preferences(1); break;
-    case 9: tileStyle=(tileStyle+1)%4; update_devices(0,0); if (!demo) preferences(1); break;
+    case 9: dismiss_hint(); tileStyle=(tileStyle+1)%4; update_devices(0,0); if (!demo) preferences(1); break;
+    case 11:
+        if ((intptr_t)ShellExecuteW(window,L"open",L"ms-settings:taskbar",NULL,NULL,SW_SHOW)<=32)
+            MessageBoxW(window,L"Открой Параметры Windows → Персонализация → Панель задач → Другие значки в области уведомлений.",L"Pulse",64);
+        break;
     case 10:
         if (busy) { closing=1; ShowWindow(window,SW_HIDE); }
         else DestroyWindow(window);
@@ -390,18 +411,31 @@ static LRESULT CALLBACK procedure(HWND w,UINT m,WPARAM a,LPARAM b) {
         return 0;
     case WM_CLOSE: act(10); return 0;
     case WM_DESTROY:
+        dismiss_hint();
+        if (hint) DestroyWindow(hint);
         update_devices(0,1);
         Shell_NotifyIconW(NIM_DELETE,&note);
         PostQuitMessage(0); return 0;
     case WM_TIMER:
+        if (a==TIP_TIMER) { hint_tick(); return 0; }
         if (a==1 && (!present[0] || !present[1]) && tileStyle!=HIDDEN) update_devices(0,0);
         if (a==1 && (int)(GetTickCount64()/1000)-lastPoll>=(slow?300:60)) refresh(0);
         return 0;
     case WM_POWERBROADCAST: if (a==18) refresh(0); return 1;
-    case TRAY:
-        if (b==WM_LBUTTONUP) { settings=0; show_panel(); }
-        if (b==WM_RBUTTONUP) { settings=1; show_panel(); }
+    case TRAY: case TRAY+10: case TRAY+11: {
+        int id=m==TRAY?0:(int)(m-TRAY)-9;
+        UINT event=(UINT)b&0xffff;
+        if (event==WM_MOUSEMOVE || event==NIN_POPUPOPEN || event==NIN_POPUPCLOSE) {
+            tray_hover(id,event);
+            return 0;
+        }
+        dismiss_hint();
+        if (event==WM_LBUTTONUP || event==NIN_SELECT || event==NIN_KEYSELECT) {
+            settings=0; show_panel();
+        }
+        if (event==WM_RBUTTONUP || event==WM_CONTEXTMENU) { settings=1; show_panel(); }
         return 0;
+    }
     case READY: finish((int)b); return 0;
     }
     return DefWindowProcW(w,m,a,b);
@@ -439,6 +473,13 @@ static int run(void) {
     scale=(int)(GetDpiForWindow(window)*100/96);
     int corners=2;
     DwmSetWindowAttribute(window,33,&corners,sizeof corners);
+    cls.lpfnWndProc=hint_proc;
+    cls.lpszClassName=L"Pulse.ChargeHint";
+    if (RegisterClassW(&cls)) {
+        hint=CreateWindowExW(WS_EX_TOOLWINDOW|WS_EX_TOPMOST|WS_EX_NOACTIVATE|WS_EX_TRANSPARENT,
+            cls.lpszClassName,L"",WS_POPUP,0,0,1,1,NULL,NULL,app,NULL);
+        if (hint) DwmSetWindowAttribute(hint,33,&corners,sizeof corners);
+    }
     restartMessage=RegisterWindowMessageW(L"TaskbarCreated");
     note.cbSize=sizeof note; note.hWnd=window; note.uID=1;
     note.hIcon=cls.hIcon; note.uCallbackMessage=TRAY;

@@ -69,8 +69,8 @@ static void update_devices(int restart,int removeAll) {
         }
         t->cbSize=sizeof *t; t->uID=2+i; t->hWnd=window;
         t->guidItem=device_id(i);
-        t->uFlags=NIF_MESSAGE|NIF_TIP|NIF_ICON|NIF_GUID;
-        t->uCallbackMessage=TRAY;
+        t->uFlags=NIF_MESSAGE|NIF_TIP|NIF_ICON|NIF_GUID|(hint?0:NIF_SHOWTIP);
+        t->uCallbackMessage=TRAY+10+i;
         Reading r=values[i];
         t->hIcon=device_icon(i,r.state==OK?r.level:-1,r.charging,pale);
         if (!t->hIcon) continue;
@@ -78,7 +78,7 @@ static void update_devices(int restart,int removeAll) {
         display(i,amount);
         wsprintfW(t->szTip,L"%s   %s%s%s",names[i],r.state==OK?amount:stateName[r.state],
             r.charging?L" · Зарядка":(r.state==OK && r.pid==ACB?L" (вручную)":L""),demo?L" · Демо":L"");
-        if (!present[i] || !Shell_NotifyIconW(NIM_MODIFY,t)) present[i]=Shell_NotifyIconW(NIM_ADD,t);
+        present[i]=register_icon(t,!present[i]);
         DestroyIcon(t->hIcon);
         t->hIcon=NULL;
     }

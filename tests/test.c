@@ -20,6 +20,7 @@ int main(void) {
     assert(voltage_reply(reply,16)==4146 && !voltage_reply(reply,15));
     reply[15]=0;
     assert(!voltage_reply(reply,16));
+    assert(estimate(3735)==42 && estimate(3744)==44);
     assert(estimate(210)==-1 && estimate(3800)==55 && estimate(4250)==100);
     for(int i=2501;i<=4600;i++) assert(estimate(i)>=estimate(i-1));
     assert(mouse_request(q,3) && q[16]==0x4a && !mouse_reply(q,17,3));

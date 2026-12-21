@@ -8,6 +8,7 @@ typedef void *HANDLE;
 typedef uint64_t ULONGLONG;
 typedef uint32_t DWORD;
 static uint8_t last[515];
+static int mousePct=64, onPower=1;
 static int writes, silence, unlinked, failExit;
 static ULONGLONG mockClock;
 static ULONGLONG GetTickCount64(void) { return mockClock++; }
@@ -24,8 +25,8 @@ static int transfer(HANDLE h,int send,uint8_t *p,int n,DWORD wait) {
     memset(p,0,n);
     if (n==17) {
         p[0]=8; p[1]=last[1]; p[5]=2;
-        p[6]=(uint8_t)(p[1]==3 ? !unlinked : 64);
-        p[7]=(uint8_t)(p[1]==4);
+        p[6]=(uint8_t)(p[1]==3 ? !unlinked : mousePct);
+        p[7]=(uint8_t)(p[1]==4 && onPower);
         p[16]=0x55;
         for (int j=0;j<16;j++) p[16]-=p[j];
     } else if (n==65) {
@@ -57,6 +58,12 @@ int main(void) {
     Reading r={SILENT,RADIO,0,0,0};
     read_mouse(NULL,&r);
     assert(r.state==OK && r.level==64 && r.charging==1 && writes==2);
+    mousePct=35; onPower=0;
+    read_mouse(NULL,&r);
+    assert(r.level==35 && r.charging==0);
+    onPower=1;
+    read_mouse(NULL,&r);
+    assert(r.level==35 && r.charging==1);
     writes=0; r.state=SILENT; unlinked=1;
     read_mouse(NULL,&r);
     assert(r.state==SILENT && writes==1);
