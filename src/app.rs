@@ -104,6 +104,14 @@ unsafe fn fullscreen() -> bool {
     if f.is_null() || f == GetShellWindow() || f == FindWindowW(w!("Shell_TrayWnd"), null()) {
         return false;
     }
+    let mut class = [0; 64];
+    let n = GetClassNameW(f, class.as_mut_ptr(), class.len() as i32);
+    if matches!(
+        String::from_utf16_lossy(&class[..n as usize]).as_str(),
+        "Progman" | "WorkerW"
+    ) {
+        return false;
+    }
     let r = rect(f);
     let s = monitor(POINT {
         x: (r.left + r.right) / 2,
@@ -186,7 +194,10 @@ impl App {
             x: x.min(work.right).saturating_sub(frame.w).max(work.left),
             y: y.min(work.bottom).saturating_sub(frame.h).max(work.top),
         };
-        if frame.present(self.w, pos, true) {
+        // Keep the desktop clickable through every empty, non-interactive
+        // pixel. Only the handles and buttons need a continuous hit surface.
+        frame.enable_controls(d, &self.view);
+        if frame.present(self.w, pos, false) {
             SetWindowPos(
                 self.w,
                 HWND_TOPMOST,
@@ -420,27 +431,63 @@ impl App {
         use Action::*;
         self.view.hover = None;
         match id {
-            None=>return,
-            Drag=>{ReleaseCapture();SendMessageW(self.w,WM_NCLBUTTONDOWN,HTCAPTION as usize,0);return}
-            Mini=>{self.view.opts.mini=!self.view.mini();self.view.settings=false;}
-            Pin=>self.view.pinned=!self.view.pinned,
-            Menu=>self.view.settings=!self.view.settings,
-            Refresh=>{self.refresh(false);return}
-            Tone=>self.view.opts.ink=(self.view.opts.ink+1)%3,
-            Startup=>if !self.view.demo {self.view.startup=startup(self.w,true)},
-            Alerts=>self.view.opts.alerts=!self.view.opts.alerts,
-            Quiet=>self.view.opts.quiet=!self.view.opts.quiet,
-            Interval=>self.view.opts.slow=!self.view.opts.slow,
-            Tray=>{
-                self.view.opts.style=(self.view.opts.style+1)%5;
-                if self.view.opts.style==STRIP {self.view.opts.offset=0}
-                self.dismiss();self.sync(true,"");
+            None => return,
+            Drag => {
+                ReleaseCapture();
+                SendMessageW(self.w, WM_NCLBUTTONDOWN, HTCAPTION as usize, 0);
+                return;
             }
-            Taskbar=>{ShellExecuteW(self.w,w!("open"),w!("ms-settings:taskbar"),null(),null(),SW_SHOW);}
-            Exit=>{self.closing=true;self.dismiss();ShowWindow(self.w,SW_HIDE);return}
-            Headset=>{
-                if !self.view.busy && self.view.readings[0].pid==ACB &&
-                    MessageBoxW(self.w,w!("Проверка 0ACB ненадолго отключит звук и микрофон. Не вынимай приёмник. Проверить один раз?"),w!("Pulse · G435"),MB_YESNO|MB_ICONWARNING|MB_DEFBUTTON2)==IDYES {self.refresh(true)}
+            Mini => {
+                self.view.opts.mini = !self.view.mini();
+                self.view.settings = false;
+            }
+            Pin => self.view.pinned = !self.view.pinned,
+            Menu => self.view.settings = !self.view.settings,
+            Refresh => {
+                self.refresh(false);
+                return;
+            }
+            Tone => self.view.opts.ink = (self.view.opts.ink + 1) % 3,
+            Startup => {
+                if !self.view.demo {
+                    self.view.startup = startup(self.w, true)
+                }
+            }
+            Alerts => self.view.opts.alerts = !self.view.opts.alerts,
+            Quiet => self.view.opts.quiet = !self.view.opts.quiet,
+            Interval => self.view.opts.slow = !self.view.opts.slow,
+            Tray => {
+                self.view.opts.style = (self.view.opts.style + 1) % 5;
+                if self.view.opts.style == STRIP {
+                    self.view.opts.offset = 0
+                }
+                self.dismiss();
+                self.sync(true, "");
+            }
+            Taskbar => {
+                ShellExecuteW(
+                    self.w,
+                    w!("open"),
+                    w!("ms-settings:taskbar"),
+                    null(),
+                    null(),
+                    SW_SHOW,
+                );
+            }
+            Exit => {
+                self.closing = true;
+                self.dismiss();
+                ShowWindow(self.w, SW_HIDE);
+                return;
+            }
+            Headset => {
+                if !self.view.busy && self.view.readings[0].pid == ACB {
+                    let prompt = w!("Проверка 0ACB ненадолго отключит звук и микрофон. Не вынимай приёмник. Проверить один раз?");
+                    let flags = MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2;
+                    if MessageBoxW(self.w, prompt, w!("Pulse · G435"), flags) == IDYES {
+                        self.refresh(true)
+                    }
+                }
             }
         }
         if matches!(id, Mini | Tone | Alerts | Quiet | Interval | Tray) {

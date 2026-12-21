@@ -44,6 +44,17 @@ Check-Install
 if ((Read-Startup) -or (Test-Path $desktop)) { throw 'Unexpected default autostart or desktop shortcut' }
 Write-Host 'Fresh install passed'
 Check-Uninstall
+if (Test-Path './out/previous.exe') {
+    Invoke-Wizard './out/previous.exe' '/LANG=russian'
+    if ((Get-Item $app).VersionInfo.ProductVersion -ne '0.3.0') { throw 'Wrong upgrade baseline' }
+    New-Item -Path $pref -Force | Out-Null
+    New-ItemProperty $pref Options -Value 12775 -PropertyType DWord | Out-Null
+    Invoke-Wizard './out/PulseSetup.exe' '/LANG=russian'
+    Check-Install
+    if ((Get-ItemProperty $pref).Options -ne 12775) { throw 'Preferences lost during upgrade' }
+    Write-Host 'Upgrade from 0.3.0 passed'
+    Check-Uninstall
+}
 New-Item -Path $pref -Force | Out-Null
 New-ItemProperty $pref Options -Value 13 -PropertyType DWord | Out-Null
 if (!(Test-Path $run)) { New-Item -Path $run | Out-Null }

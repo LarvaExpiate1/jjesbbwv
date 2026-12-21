@@ -61,6 +61,19 @@ const STYLE: [&str; 5] = [
     "В строку",
 ];
 const TONES: [&str; 3] = ["Белый", "Тёмный", "По теме"];
+impl Frame {
+    pub fn enable_controls(&mut self, dpi: i32, view: &View) {
+        for (y, row) in self.data.chunks_exact_mut(self.w as usize * 4).enumerate() {
+            for (x, pixel) in row.chunks_exact_mut(4).enumerate() {
+                if pixel[3] == 0
+                    && view.hit(x as i32 * 96 / dpi, y as i32 * 96 / dpi) != Action::None
+                {
+                    pixel[3] = 1;
+                }
+            }
+        }
+    }
+}
 impl View {
     pub fn mini(&self) -> bool {
         self.opts.mini && !self.settings
@@ -354,7 +367,7 @@ impl View {
                 c.text("Выйти", 235, 351, 104, 14., 500, tint(Action::Exit), RIGHT);
                 return;
             }
-            for i in 0..2 {
+            for (i, name) in NAMES.iter().enumerate() {
                 let r = self.readings[i];
                 let y = 94 + i as i32 * 76;
                 let hue = accent(i, r, dark);
@@ -368,7 +381,7 @@ impl View {
                 } else {
                     ink
                 };
-                c.text(NAMES[i], 89, y - 11, 155, 17., 500, text, LEFT);
+                c.text(name, 89, y - 11, 155, 17., 500, text, LEFT);
                 c.text(&self.description(i), 89, y + 13, 190, 12.5, 400, dim, LEFT);
                 let left = self.history[i].left().filter(|_| r.valid() && !r.charging);
                 let amount = r.amount();
@@ -608,7 +621,9 @@ mod tests {
         v.readings[1].level = 35;
         v.readings[1].charging = false;
         for dpi in [96, 120, 144, 192] {
-            let f = v.panel(&e, dpi, false).unwrap();
+            let mut f = v.panel(&e, dpi, false).unwrap();
+            f.enable_controls(dpi, &v);
+            assert_eq!(f.data[((137 * dpi / 96) * f.w * 4 + 3) as usize], 0);
             let blank = f.data.chunks_exact(4).filter(|p| p[3] == 0).count();
             let ink = f.data.chunks_exact(4).filter(|p| p[3] > 120).count();
             assert!(blank > f.data.len() / 8 && ink > 1500);
