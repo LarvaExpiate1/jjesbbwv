@@ -28,7 +28,7 @@ int main(void) {
     assert(mouse_request(q,4) && q[16]==0x49 && !mouse_reply(q,17,4));
     q[5]=2;
     for(int i=0;i<=101;i++) for(int c=0;c<=2;c++) {
-        q[6]=i; q[7]=c; seal(q);
+        q[6]=(uint8_t)i; q[7]=(uint8_t)c; seal(q);
         assert(mouse_reply(q,17,4)==(i<=100 && c<=1));
         q[16]^=1;
         assert(!mouse_reply(q,17,4) && !mouse_reply(q,16,4));

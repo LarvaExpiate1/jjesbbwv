@@ -9,9 +9,9 @@ typedef uint64_t ULONGLONG;
 typedef uint32_t DWORD;
 static uint8_t last[515];
 static int writes, silence, unlinked, failExit;
-static ULONGLONG now;
-static ULONGLONG GetTickCount64(void) { return now++; }
-static void Sleep(int ms) { now+=ms; }
+static ULONGLONG mockClock;
+static ULONGLONG GetTickCount64(void) { return mockClock++; }
+static void Sleep(int ms) { mockClock+=ms; }
 static int transfer(HANDLE h,int send,uint8_t *p,int n,DWORD wait) {
     (void)h; (void)wait;
     if (send) {

@@ -7,7 +7,7 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 6
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
         with:
           persist-credentials: false
       - name: Build and test with MSVC
@@ -16,7 +16,7 @@ jobs:
           for /f "usebackq tokens=*" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do set "VS=%%i"
           call "%VS%\Common7\Tools\VsDevCmd.bat" -arch=x64
           call build.cmd
-      - name: Check portable checksum and open both builds in demo mode
+      - name: Check checksum, demo windows and normal startup on the hosted VM
         shell: pwsh
         run: |
           if ((Get-FileHash portable/Pulse.exe).Hash -ne ((Get-Content SHA256SUMS) -split ' ')[0]) { throw 'Wrong checksum' }
@@ -28,12 +28,16 @@ jobs:
             [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr w, uint msg, IntPtr a, IntPtr b);
           }
           '@
-          foreach ($build in 'out','portable') {
-            $p = Start-Process -FilePath "./$build/Pulse.exe" -ArgumentList '--demo' -PassThru
+          foreach ($build in 'out','portable','normal') {
+            if ($build -eq 'normal') {
+              $p = Start-Process -FilePath './portable/Pulse.exe' -PassThru
+            } else {
+              $p = Start-Process -FilePath "./$build/Pulse.exe" -ArgumentList '--demo' -PassThru
+            }
             try {
               Start-Sleep -Seconds 3
               $w = [PulseCheck]::FindWindow('Pulse.Tray.1','Pulse')
-              if ($p.HasExited -or $w -eq [IntPtr]::Zero) { throw "No demo window in $build" }
+              if ($p.HasExited -or $w -eq [IntPtr]::Zero) { throw "No Pulse window in $build" }
               [void][PulseCheck]::PostMessage($w, 16, [IntPtr]::Zero, [IntPtr]::Zero)
               if (!$p.WaitForExit(5000) -or $p.ExitCode -ne 0) { throw "Exit failed in $build" }
             } finally {
