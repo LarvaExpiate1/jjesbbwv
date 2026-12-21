@@ -24,8 +24,8 @@ function Check-Install {
     if (!(Test-Path $app) -or !(Test-Path $menu)) { throw 'Missing program or shortcut' }
     if ((Get-FileHash $app).Hash -ne (Get-FileHash out/Pulse.exe).Hash) { throw 'Wrong installed binary' }
     $arp = Get-ItemProperty -LiteralPath $uninstall
-    if ($arp.DisplayName -ne 'Pulse' -or $arp.DisplayVersion -ne '0.3.0') { throw 'Missing Installed Apps metadata' }
-    if ((Get-Item $app).VersionInfo.ProductVersion -ne '0.3.0') { throw 'Missing executable version' }
+    if ($arp.DisplayName -ne 'Pulse' -or $arp.DisplayVersion -ne '1.0.0') { throw 'Missing Installed Apps metadata' }
+    if ((Get-Item $app).VersionInfo.ProductVersion -ne '1.0.0') { throw 'Missing executable version' }
     $links = (New-Object -ComObject WScript.Shell)
     if ($links.CreateShortcut($menu).TargetPath -ne $app) { throw 'Incorrect Start shortcut' }
 }

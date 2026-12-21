@@ -1,4 +1,4 @@
-﻿#define Version "0.3.0"
+﻿#define Version "1.0.0"
 [Setup]
 AppId={{D13052B5-B61B-4D76-A730-5AF60F428182}
 AppName=Pulse

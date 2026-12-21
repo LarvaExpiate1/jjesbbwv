@@ -16,7 +16,7 @@ jobs:
           for /f "usebackq tokens=*" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do set "VS=%%i"
           call "%VS%\Common7\Tools\VsDevCmd.bat" -arch=x64
           set PULSE_PREVIEW=1
-          cargo test --locked || exit /b 1
+          call build.cmd || exit /b 1
       - name: Preview the demo only
         if: github.ref != 'refs/heads/main'
         shell: pwsh
@@ -27,3 +27,111 @@ jobs:
               Write-Host ("Sample-$sample=" + $b.Substring($i,[Math]::Min(6000,$b.Length-$i)))
             }
           }
+      - name: Build and verify the Windows installer
+        shell: pwsh
+        run: |
+          ./installer/build.ps1
+          ./tests/installer.ps1
+      - name: Verify panels, tray hover, quiet startup and live USB worker
+        shell: pwsh
+        run: |
+          $hash = (Get-FileHash out/Pulse.exe).Hash.ToLowerInvariant()
+          "$hash  Pulse.exe" | Set-Content out/Pulse.exe.sha256 -Encoding ascii
+          Add-Type -TypeDefinition @'
+          using System;
+          using System.Runtime.InteropServices;
+          public class PulseCheck {
+            [StructLayout(LayoutKind.Sequential)] public struct Rect {public int left,top,right,bottom;}
+            [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr w, out Rect r);
+            public static int Width(IntPtr w) { Rect r; GetWindowRect(w,out r); return r.right-r.left; }
+            public static int Height(IntPtr w) { Rect r; GetWindowRect(w,out r); return r.bottom-r.top; }
+            [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern IntPtr FindWindow(string cls, string title);
+            [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr w);
+            [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern int GetWindowText(IntPtr w, System.Text.StringBuilder text, int length);
+            [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr w, uint msg, IntPtr a, IntPtr b);
+          }
+          '@
+          foreach ($build in 'out','normal','tray') {
+            if ($build -eq 'tray') {
+              $p = Start-Process -FilePath './out/Pulse.exe' -ArgumentList '--tray' -PassThru
+            } elseif ($build -eq 'normal') {
+              $p = Start-Process -FilePath './out/Pulse.exe' -PassThru
+            } else {
+              $p = Start-Process -FilePath "./$build/Pulse.exe" -ArgumentList '--demo' -PassThru
+            }
+            try {
+              Start-Sleep -Seconds 3
+              $w = [PulseCheck]::FindWindow('Pulse.Tray.1','Pulse')
+              if ($p.HasExited -or $w -eq [IntPtr]::Zero) { throw "No Pulse window in $build" }
+              if ($build -eq 'tray') {
+                if ([PulseCheck]::IsWindowVisible($w)) { throw 'Unexpected visible autostart' }
+              } elseif (![PulseCheck]::IsWindowVisible($w)) { throw "Panel is hidden in $build" }
+              if ($build -eq 'out') {
+                $full = [PulseCheck]::Width($w)
+                $height = [PulseCheck]::Height($w)
+                if ($full -lt 350 -or $height -lt 250) { throw 'Panel is too small' }
+                [void][PulseCheck]::PostMessage($w, 256, [IntPtr]77, [IntPtr]::Zero)
+                Start-Sleep -Milliseconds 400
+                if ([PulseCheck]::Width($w) -ge $full) { throw 'Mini mode did not open' }
+                [void][PulseCheck]::PostMessage($w, 256, [IntPtr]84, [IntPtr]::Zero)
+                [void][PulseCheck]::PostMessage($w, 0x8001, [IntPtr]::Zero, [IntPtr]0x205)
+                Start-Sleep -Milliseconds 450
+                if ([PulseCheck]::Height($w) -le $height) { throw 'Settings did not open' }
+                [void][PulseCheck]::PostMessage($w, 256, [IntPtr]27, [IntPtr]::Zero)
+                [void][PulseCheck]::PostMessage($w, 256, [IntPtr]77, [IntPtr]::Zero)
+                Start-Sleep -Milliseconds 450
+                if ([PulseCheck]::Width($w) -ne $full) { throw 'Full panel did not return' }
+                Write-Host "Verified full, mini and settings on Windows"
+                $tip = [PulseCheck]::FindWindow('Pulse.ChargeHint',$null)
+                if ($tip -eq [IntPtr]::Zero) { throw "Missing hover window" }
+                foreach ($case in @(@(0x800b,2,'G435    ≈75%'),@(0x800c,3,'V6    62%'),@(0x8001,1,'G435    ≈75%'))) {
+                  $message = [uint32]$case[0]
+                  $id = [int]$case[1] -shl 16
+                  [void][PulseCheck]::PostMessage($w, $message, [IntPtr]::Zero, [IntPtr]($id + 0x406))
+                  Start-Sleep -Milliseconds 350
+                  $label = [Text.StringBuilder]::new(200)
+                  [void][PulseCheck]::GetWindowText($tip,$label,200)
+                  if (![PulseCheck]::IsWindowVisible($tip) -or !$label.ToString().Contains($case[2])) {
+                    throw "Unexpected hover text for $message in $build ($label)"
+                  }
+                  [void][PulseCheck]::PostMessage($w, $message, [IntPtr]::Zero, [IntPtr]($id + 0x407))
+                  Start-Sleep -Milliseconds 150
+                  if ([PulseCheck]::IsWindowVisible($tip)) { throw 'Hover window stuck' }
+                }
+                Write-Output "Verified all three hover previews in $build"
+              }
+              [void][PulseCheck]::PostMessage($w, 16, [IntPtr]::Zero, [IntPtr]::Zero)
+              if (!$p.WaitForExit(5000) -or $p.ExitCode -ne 0) { throw "Exit failed in $build" }
+            } finally {
+              if (!$p.HasExited) { $p.Kill() }
+            }
+          }
+      - name: Keep the tested installer
+        uses: actions/upload-artifact@v6
+        with:
+          name: Pulse-Windows-x64
+          if-no-files-found: error
+          path: |
+            out/PulseSetup.exe
+            out/PulseSetup.exe.sha256
+            out/Pulse.exe
+            out/Pulse.exe.sha256
+  release:
+    if: github.repository == 'LarvaExpiate1/jjesbbwv' && github.event_name == 'push' && github.ref == 'refs/heads/main' && startsWith(github.event.head_commit.message, 'Release Pulse 1.0.0 ')
+    needs: windows
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          name: Pulse-Windows-x64
+      - name: Publish the tested installer for this version
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          sha256sum -c PulseSetup.exe.sha256
+          sha256sum -c Pulse.exe.sha256
+          gh release create v1.0.0 Pulse.exe Pulse.exe.sha256 PulseSetup.exe PulseSetup.exe.sha256 --target "$GITHUB_SHA" --title 'Pulse 1.0.0' --notes 'Windows 11 x64. Версия на Rust. Прозрачная панель, кольца заряда, мини-режим (M), выбор цвета текста (T) и тихие уведомления в полноэкранных играх. Для установки выбери PulseSetup.exe. Pulse.exe — портативная версия. Перед установкой выйдите из Pulse через меню у часов. Установщик без цифровой подписи.'
+          gh release view v1.0.0 --json url,assets
