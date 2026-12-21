@@ -65,10 +65,10 @@ static int startup(int change) {
 static void preferences(int save) {
     HKEY k;
     if (RegCreateKeyExW(HKEY_CURRENT_USER,config,0,NULL,0,KEY_QUERY_VALUE|KEY_SET_VALUE,NULL,&k,NULL)) return;
-    DWORD bits=(alerts?1:0)|(slow?2:0)|(numbers?4:0), type=0, size=4;
+    DWORD bits=(alerts?1:0)|(slow?2:0)|(tileStyle!=HIDDEN?4:0)|((DWORD)tileStyle<<3), type=0, size=4;
     if (save) RegSetValueExW(k,L"Options",0,REG_DWORD,(BYTE*)&bits,4);
     else if (!RegQueryValueExW(k,L"Options",NULL,&type,(BYTE*)&bits,&size) && type==REG_DWORD && size==4) {
-        alerts=bits&1; slow=(bits>>1)&1; numbers=(bits>>2)&1;
+        alerts=bits&1; slow=(bits>>1)&1; tileStyle=(bits&4)?(int)((bits>>3)&3):HIDDEN;
     }
     RegCloseKey(k);
 }
@@ -87,7 +87,7 @@ static void tray(int add,const wchar_t *msg) {
         note.dwInfoFlags=NIIF_INFO;
     }
     if (add || !Shell_NotifyIconW(NIM_MODIFY,&note)) Shell_NotifyIconW(NIM_ADD,&note);
-    update_numbers(add,0);
+    update_devices(add,0);
 }
 
 static DWORD WINAPI scan(void *arg) {
@@ -250,16 +250,21 @@ static void draw(void) {
     if (settings) stroke(324,24,back,2,light);
     else for(int k=0;k<3;k++) stroke(322+k*8,31,dots,4,light);
     if (settings) {
-        int enabled[4]={autoStart,alerts,slow,numbers};
-        const wchar_t *opts[]={L"Запускать с Windows",L"Уведомления 20 / 10 / 5%",L"Опрос раз в 5 мин (выкл. — 1 мин)",L"Цифры заряда в трее"};
-        for(int i=0;i<4;i++) {
+        int enabled[3]={autoStart,alerts,slow};
+        const wchar_t *opts[]={L"Запускать с Windows",L"Уведомления 20 / 10 / 5%",L"Опрос раз в 5 мин (выкл. — 1 мин)"};
+        for(int i=0;i<3;i++) {
             int y=57+i*34;
             label(23,y+4,273,14,500,hover==6+i?red:light,0,opts[i]);
             box(310,y+6,31,18,9,enabled[i]?red:track);
             box(313+13*enabled[i],y+9,12,12,6,light);
         }
+        const wchar_t *modes[]={L"С цифрами",L"С полоской",L"Только цифры",L"Скрыты"};
+        label(23,163,175,14,500,light,0,L"Значки в трее");
+        box(202,160,142,29,9,hover==9?track:card);
+        label(204,160,117,13,600,light,DT_CENTER,modes[tileStyle]);
+        label(316,155,22,20,600,red,DT_CENTER,L"›");
         chart(0,24,197); chart(1,198,197);
-        label(24,278,155,13,400,muted,0,L"Pulse   /   0.1.0");
+        label(24,278,155,13,400,muted,0,L"Pulse   /   0.2.0");
         box(204,273,140,37,11,hover==10?track:card);
         label(204,279,140,15,600,light,DT_CENTER,L"Выйти");
     } else {
@@ -343,7 +348,7 @@ static void act(int id) {
     case 6: if (!demo) autoStart=startup(1); break;
     case 7: alerts=!alerts; if (!demo) preferences(1); break;
     case 8: slow=!slow; if (!demo) preferences(1); break;
-    case 9: numbers=!numbers; update_numbers(0,0); if (!demo) preferences(1); break;
+    case 9: tileStyle=(tileStyle+1)%4; update_devices(0,0); if (!demo) preferences(1); break;
     case 10:
         if (busy) { closing=1; ShowWindow(window,SW_HIDE); }
         else DestroyWindow(window);
@@ -356,6 +361,11 @@ static void act(int id) {
 static LRESULT CALLBACK procedure(HWND w,UINT m,WPARAM a,LPARAM b) {
     if (restartMessage && m==restartMessage) { tray(1,NULL); return 0; }
     switch (m) {
+    case WM_SETTINGCHANGE:
+    case WM_THEMECHANGED:
+    case WM_DISPLAYCHANGE:
+        if (window && note.hWnd && !closing) update_devices(0,0);
+        break;
     case WM_PAINT: paint(w); return 0;
     case WM_ERASEBKGND: return 1;
     case WM_DPICHANGED: {
@@ -380,15 +390,16 @@ static LRESULT CALLBACK procedure(HWND w,UINT m,WPARAM a,LPARAM b) {
         return 0;
     case WM_CLOSE: act(10); return 0;
     case WM_DESTROY:
-        update_numbers(0,1);
+        update_devices(0,1);
         Shell_NotifyIconW(NIM_DELETE,&note);
         PostQuitMessage(0); return 0;
     case WM_TIMER:
+        if (a==1 && (!present[0] || !present[1]) && tileStyle!=HIDDEN) update_devices(0,0);
         if (a==1 && (int)(GetTickCount64()/1000)-lastPoll>=(slow?300:60)) refresh(0);
         return 0;
     case WM_POWERBROADCAST: if (a==18) refresh(0); return 1;
     case TRAY:
-        if (b==WM_LBUTTONUP) show_panel();
+        if (b==WM_LBUTTONUP) { settings=0; show_panel(); }
         if (b==WM_RBUTTONUP) { settings=1; show_panel(); }
         return 0;
     case READY: finish((int)b); return 0;
