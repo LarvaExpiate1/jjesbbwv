@@ -1,0 +1,42 @@
+name: Windows build and demo check
+on: [push, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build and test with MSVC
+        shell: cmd
+        run: |
+          for /f "usebackq tokens=*" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do set "VS=%%i"
+          call "%VS%\Common7\Tools\VsDevCmd.bat" -arch=x64
+          call build.cmd
+      - name: Check portable checksum and open both builds in demo mode
+        shell: pwsh
+        run: |
+          if ((Get-FileHash portable/Pulse.exe).Hash -ne ((Get-Content SHA256SUMS) -split ' ')[0]) { throw 'Wrong checksum' }
+          Add-Type -TypeDefinition @'
+          using System;
+          using System.Runtime.InteropServices;
+          public class PulseCheck {
+            [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern IntPtr FindWindow(string cls, string title);
+            [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr w, uint msg, IntPtr a, IntPtr b);
+          }
+          '@
+          foreach ($build in 'out','portable') {
+            $p = Start-Process -FilePath "./$build/Pulse.exe" -ArgumentList '--demo' -PassThru
+            try {
+              Start-Sleep -Seconds 3
+              $w = [PulseCheck]::FindWindow('Pulse.Tray.1','Pulse')
+              if ($p.HasExited -or $w -eq [IntPtr]::Zero) { throw "No demo window in $build" }
+              [void][PulseCheck]::PostMessage($w, 16, [IntPtr]::Zero, [IntPtr]::Zero)
+              if (!$p.WaitForExit(5000) -or $p.ExitCode -ne 0) { throw "Exit failed in $build" }
+            } finally {
+              if (!$p.HasExited) { $p.Kill() }
+            }
+          }
