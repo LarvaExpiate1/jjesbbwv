@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 840 172" role="img" aria-label="Pulse">
+  <rect width="840" height="172" rx="22" fill="#101115"/>
+  <path d="M50 88h32l20-34-8 62 23-28h34" stroke="#ff3a42" stroke-width="10" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+  <text x="176" y="110" font-family="Segoe UI,Arial,sans-serif" font-weight="700" font-size="72" fill="#f5f6fa" letter-spacing="-3">Pulse</text>
+  <g fill="none" stroke-linecap="round" stroke-linejoin="round" stroke-width="4" stroke="#f5f6fa">
+    <path d="M570 97V83a32 32 0 0 1 64 0v14M568 94l9-5q6-3 9 3l7 17q2 5-3 8l-9 4q-5 2-8-3l-8-17q-2-4 3-7ZM636 94l-9-5q-6-3-9 3l-7 17q-2 5 3 8l9 4q5 2 8-3l8-17q2-4-3-7Z"/>
+    <path d="M737 50c-21 0-23 13-20 32 3 17-12 40 20 40s17-23 20-40c3-19 1-32-20-32ZM717 78q20 7 40 0m-20-28v31"/>
+    <path stroke="#ff3a42" d="M626 108l3-7M737 61v11" stroke-width="6"/>
+    <path d="M674 62v48" stroke-width="2" stroke="#393c46"/>
+  </g>
+</svg>
