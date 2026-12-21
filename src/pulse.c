@@ -164,8 +164,23 @@ static void box(int x,int y,int w,int h,int radius,COLORREF color) {
     SelectObject(canvas,prev);
     DeleteObject(brush);
 }
+static const wchar_t *typeface=L"Segoe UI";
+static void choose_typeface(void) {
+    // Static named instance on Windows 11. Older systems use Segoe UI.
+    const wchar_t *preferred=L"Segoe UI Variable Text";
+    HFONT trial=CreateFontW(-32,0,0,0,400,0,0,0,1,0,0,4,0,preferred);
+    HDC dc=CreateCompatibleDC(NULL);
+    if (trial && dc) {
+        wchar_t actual[64]={0};
+        HGDIOBJ old=SelectObject(dc,trial);
+        if (GetTextFaceW(dc,64,actual) && !lstrcmpiW(actual,preferred)) typeface=preferred;
+        SelectObject(dc,old);
+    }
+    if (dc) DeleteDC(dc);
+    if (trial) DeleteObject(trial);
+}
 static void label(int x,int y,int width,int size,int weight,COLORREF color,int align,const wchar_t *s) {
-    HFONT font=CreateFontW(-px(size),0,0,0,weight,0,0,0,1,0,0,4,0,L"Segoe UI");
+    HFONT font=CreateFontW(-px(size),0,0,0,weight,0,0,0,1,0,0,4,0,typeface);
     HGDIOBJ old=SelectObject(canvas,font);
     SetTextColor(canvas,color);
     RECT rect={px(x),px(y),px(x+width),px(y+size+8)};
@@ -207,9 +222,9 @@ static void device_card(int i) {
     display(i,amt);
     box(16,y,336,88,15,(!i && hover==5)?RGB(39,41,49):card);
     symbol(i,31,y+23);
-    label(82,y+9,165,16,600,light,0,names[i]);
+    label(82,y+9,165,16,400,light,0,names[i]);
     COLORREF c=r.charging?green:(r.level<=20?red:light);
-    label(241,y+6,94,21,600,r.state==OK?c:muted,DT_RIGHT,amt);
+    label(241,y+6,94,21,400,r.state==OK?c:muted,DT_RIGHT,amt);
     if (r.state!=OK) {
         if (busy && r.state==MISSING) lstrcpyW(desc,L"Поиск устройств…");
         else if (r.pid) wsprintfW(desc,L"%s  ·  %04X",stateName[r.state],r.pid);
@@ -232,7 +247,7 @@ static void device_card(int i) {
 
 static void chart(int i,int x,int y) {
     History *h=&history[i];
-    label(x,y,145,12,600,muted,0,i?L"SCYROX V6":L"G435");
+    label(x,y,145,12,400,muted,0,i?L"SCYROX V6":L"G435");
     box(x,y+25,145,39,8,card);
     if (h->n<2) {
         label(x,y+31,145,12,400,muted,DT_CENTER,L"Сбор данных");
@@ -256,8 +271,8 @@ static void draw(void) {
     static const signed char needle[]={10,12,10,19};
     box(0,0,W,H,1,bg);
     stroke(21,19,pulse,3,red);
-    label(64,13,170,23,700,light,0,settings?L"Настройки":L"Pulse");
-    if (settings) label(208,22,50,11,400,muted,0,L"0.2.1");
+    label(64,13,170,22,600,light,0,settings?L"Настройки":L"Pulse");
+    if (settings) label(208,22,50,11,400,muted,0,L"0.3.0");
     if (hover==1 || pin) box(266,15,36,34,9,card);
     stroke(274,22,tack,2,pin?red:muted);
     stroke(274,22,needle,2,pin?red:muted);
@@ -269,20 +284,20 @@ static void draw(void) {
         const wchar_t *opts[]={L"Запускать с Windows",L"Уведомления 20 / 10 / 5%",L"Опрос раз в 5 мин (выкл. — 1 мин)"};
         for(int i=0;i<3;i++) {
             int y=57+i*34;
-            label(23,y+4,273,14,500,hover==6+i?red:light,0,opts[i]);
+            label(23,y+4,273,14,400,hover==6+i?red:light,0,opts[i]);
             box(310,y+6,31,18,9,enabled[i]?red:track);
             box(313+13*enabled[i],y+9,12,12,6,light);
         }
         const wchar_t *modes[]={L"С цифрами",L"С полоской",L"Только цифры",L"Скрыты"};
-        label(23,163,175,14,500,light,0,L"Значки в трее");
+        label(23,163,175,14,400,light,0,L"Значки в трее");
         box(202,160,142,29,9,hover==9?track:card);
-        label(204,160,117,13,600,light,DT_CENTER,modes[tileStyle]);
+        label(204,160,117,13,400,light,DT_CENTER,modes[tileStyle]);
         label(316,155,22,20,600,red,DT_CENTER,L"›");
         chart(0,24,197); chart(1,198,197);
         box(22,273,171,37,11,hover==11?track:card);
-        label(22,279,171,14,600,light,DT_CENTER,L"Панель задач  ↗");
+        label(22,279,171,14,400,light,DT_CENTER,L"Панель задач  ↗");
         box(204,273,140,37,11,hover==10?track:card);
-        label(204,279,140,15,600,light,DT_CENTER,L"Выйти");
+        label(204,279,140,15,400,light,DT_CENTER,L"Выйти");
     } else {
         device_card(0); device_card(1);
         wchar_t footer[64];
@@ -293,7 +308,7 @@ static void draw(void) {
         label(23,278,183,13,400,muted,0,footer);
         box(210,272,142,39,12,hover==3?track:card);
         stroke(230,283,again,2,red); stroke(230,283,arrow,2,red);
-        label(256,279,90,15,600,busy?muted:light,0,L"Обновить");
+        label(256,279,90,15,400,busy?muted:light,0,L"Обновить");
     }
 }
 
@@ -460,6 +475,7 @@ static int run(void) {
     if (count && count<1000) wsprintfW(runValue,L"\"%s\" --tray",exePath);
     else exePath[0]=0;
     if (!demo) { preferences(0); autoStart=startup(0); }
+    choose_typeface();
     HINSTANCE app=GetModuleHandleW(NULL);
     WNDCLASSW cls={0};
     cls.hInstance=app; cls.lpfnWndProc=procedure; cls.lpszClassName=appClass;

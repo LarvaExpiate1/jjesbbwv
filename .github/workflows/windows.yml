@@ -4,7 +4,7 @@ permissions:
   contents: read
 jobs:
   windows:
-    runs-on: windows-latest
+    runs-on: windows-2025
     timeout-minutes: 6
     steps:
       - uses: actions/checkout@v6
@@ -16,6 +16,11 @@ jobs:
           for /f "usebackq tokens=*" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do set "VS=%%i"
           call "%VS%\Common7\Tools\VsDevCmd.bat" -arch=x64
           call build.cmd
+      - name: Build and verify the Windows installer
+        shell: pwsh
+        run: |
+          ./installer/build.ps1
+          ./tests/installer.ps1
       - name: Check checksum, demo windows and normal startup on the hosted VM
         shell: pwsh
         run: |
@@ -27,6 +32,7 @@ jobs:
             [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern IntPtr FindWindow(string cls, string title);
             [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr w);
             [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern int GetWindowText(IntPtr w, System.Text.StringBuilder text, int length);
+            [DllImport("user32.dll")] public static extern IntPtr SendMessage(IntPtr w, uint msg, IntPtr a, IntPtr b);
             [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr w, uint msg, IntPtr a, IntPtr b);
           }
           '@
@@ -53,6 +59,18 @@ jobs:
                   if (![PulseCheck]::IsWindowVisible($tip) -or !$label.ToString().Contains($case[2])) {
                     throw "Unexpected hover text for $message in $build ($label)"
                   }
+                  if ($build -eq 'out' -and $message -eq 0x8001) {
+                    Add-Type -AssemblyName System.Drawing
+                    $bmp = [System.Drawing.Bitmap]::new(282,76,[System.Drawing.Imaging.PixelFormat]::Format24bppRgb)
+                    $g = [System.Drawing.Graphics]::FromImage($bmp)
+                    $dc = $g.GetHdc()
+                    [void][PulseCheck]::SendMessage($tip, 0x318, $dc, [IntPtr]4)
+                    $g.ReleaseHdc($dc)
+                    $g.Dispose()
+                    $bmp.Save((Join-Path $pwd 'out/hint.png'),[System.Drawing.Imaging.ImageFormat]::Png)
+                    $bmp.Dispose()
+                    Write-Host ("DemoPreview=" + [Convert]::ToBase64String([IO.File]::ReadAllBytes('out/hint.png')))
+                  }
                   [void][PulseCheck]::PostMessage($w, $message, [IntPtr]::Zero, [IntPtr]($id + 0x407))
                   Start-Sleep -Milliseconds 150
                   if ([PulseCheck]::IsWindowVisible($tip)) { throw 'Hover window stuck' }
@@ -65,3 +83,29 @@ jobs:
               if (!$p.HasExited) { $p.Kill() }
             }
           }
+      - name: Keep the tested installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: Pulse-Windows-x64
+          if-no-files-found: error
+          path: |
+            out/PulseSetup.exe
+            out/PulseSetup.exe.sha256
+  release:
+    if: github.repository == 'LarvaExpiate1/jjesbbwv' && github.event_name == 'push' && github.ref == 'refs/heads/main' && startsWith(github.event.head_commit.message, 'Release Pulse 0.3.0 ')
+    needs: windows
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: Pulse-Windows-x64
+      - name: Publish the tested installer for this version
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          sha256sum -c PulseSetup.exe.sha256
+          gh release create v0.3.0 PulseSetup.exe PulseSetup.exe.sha256 --target "$GITHUB_SHA" --title 'Pulse 0.3.0' --notes 'Windows 11 x64. Обновлённые подсказки, установка для текущего пользователя и удаление через параметры Windows. Перед установкой выйдите из Pulse через меню у часов. Установщик без цифровой подписи.'
+          gh release view v0.3.0 --json url,assets
